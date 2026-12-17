@@ -312,6 +312,20 @@ check "R1: refused for claude, which runs no local server (exit 2)" \
   exits 2 env PATH="$tmp/nosession:$PATH" bash "$BENCH/run" --agent claude --task T0 --rep 1 \
   --parts R1 --results "$tmp/r1-claude.jsonl"
 check "R1: the refused claude run appended nothing" test ! -e "$tmp/r1-claude.jsonl"
+# A claude run without fleet on PATH stops before it creates a workspace. Only checkable
+# where fleet is absent (the flake check's sandbox); elsewhere it is skipped.
+if ! command -v fleet > /dev/null; then
+  nf_root="$tmp/nofleet-ws"
+  BENCH_WS_ROOT="$nf_root" bash "$BENCH/run" --agent claude --task T0 --rep 1 --parts none \
+    --results "$tmp/nofleet.jsonl" > /dev/null 2> "$tmp/nofleet.err"
+  nf_rc=$?
+  check "fleet: a claude run without fleet on PATH exits 1, naming fleet" \
+    bash -c '[ "$1" -eq 1 ] && grep -q "needs fleet on PATH" "$2"' _ "$nf_rc" "$tmp/nofleet.err"
+  check "fleet: it created no workspace and appended nothing" \
+    bash -c '[ ! -e "$1" ] && [ ! -e "$2" ]' _ "$nf_root" "$tmp/nofleet.jsonl"
+else
+  echo "note fleet: fleet is on PATH here; the missing-fleet check is skipped"
+fi
 
 # R2 drops earlier turns' reasoning from the history llama-server keeps.
 has_nopreserve() { jq -e 'index("--no-reasoning-preserve") != null' "$1" > /dev/null; }

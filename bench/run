@@ -136,6 +136,15 @@ for p in "${part_list[@]}"; do
   fi
 done
 
+# A claude run is dispatched with fleet (scripts/fleet in https://github.com/LITl-l/dotfiles)
+# and reaped with Claude Code's own CLI. Checked after every usage error, so a refused run
+# still exits 2, and before the workspace exists, so a missing tool leaves nothing behind.
+if [ "$kind" = claude ]; then
+  command -v fleet > /dev/null \
+    || fail "--agent claude needs fleet on PATH (scripts/fleet from https://github.com/LITl-l/dotfiles)"
+  command -v claude > /dev/null || fail "--agent claude needs Claude Code (claude) on PATH"
+fi
+
 run_id="$task-$kind-r$rep-$(date -u +%Y%m%dT%H%M%SZ)-$$$RANDOM"
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # Every run's workspace lives under one per-user base outside any checkout.
