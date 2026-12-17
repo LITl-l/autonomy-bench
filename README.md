@@ -3,35 +3,47 @@
 A benchmark for how far coding agents (Claude Code, pi) get on a task left
 unattended. Each task under `bench/tasks/<T>/` ships a skeleton the agent works in
 and a hidden grader it is denied access to; `bench/run` starts an agent on a task,
-grades the result, and appends a row to `bench/results/`. `bench/parts/` holds the
-setting changes ("parts") under trial, and `bench/results/decisions.jsonl` records
-which were adopted or rejected and on what evidence.
+grades the result, and appends a row to `bench/results/runs.jsonl` (local, not
+committed). `bench/parts/` holds optional setting changes ("parts") a run can enable,
+and `bench/report` renders the rows as markdown tables.
 
-Split out of [LITl-l/dotfiles](https://github.com/LITl-l/dotfiles) at
-`dc49388e4e35` without history; the history up to the split lives there under
-`autonomy/`.
+## Prerequisites
 
-## Running
+- Linux (x86_64) with Nix flakes enabled. The verifiers and the pi toolchain come from
+  the flake's devShell (`nix develop`); nothing is installed globally.
+- For `--agent claude`: Claude Code (`claude`) and **`fleet`** on `PATH`. `fleet` is
+  `scripts/fleet` from [LITl-l/dotfiles](https://github.com/LITl-l/dotfiles); `bench/run`
+  dispatches claude sessions with it and stops early if it is missing.
+- For task T5: network access to clone https://github.com/LITl-l/anysteno, and a
+  cargo registry at `~/.cargo/registry` (or `BENCH_CARGO_REGISTRY`).
 
-Linux (x86_64) with Nix flakes enabled.
+## Quick start
 
 ```sh
-nix develop                 # the verifiers and agent toolchains; nothing is installed globally
+nix develop                 # the verifiers and agent toolchains
 nix flake check             # runs the bench selftest (fixtures only, no agent, no network)
 nix develop -c bench/run --agent claude --task T0 --rep 1 --parts none
-                            # one run; flags and env are documented at the top of bench/run
+                            # one run; needs fleet on PATH (see Prerequisites)
+nix develop -c bench/report # tables from bench/results/runs.jsonl
 ```
 
-## Limits of a fresh clone
+Flags and environment variables are documented at the top of `bench/run`.
 
-- **T5 does not run.** It is a "repo" task: its workspace is a clone of the source
-  repository named in `bench/tasks/T5/repo.json`, which is a local path on the
-  machine the bench was built on. Point `src` at your own copy to run it.
-- **`plugin_rev` is `null`.** Each results row records the revision of the agent
-  plugin that lives in the dotfiles repo; outside that checkout there is no such
-  plugin, so the field is `null`. It is kept so that rows stay comparable with the
-  ones recorded before the split.
+## Where runs live
+
+Each run gets a fresh workspace under `${XDG_CACHE_HOME:-~/.cache}/autonomy-bench/`
+(override with `BENCH_WS_ROOT`). The agent is denied the graders and reference
+solutions under this checkout and that workspace base; list any other checkout of
+this bench in `BENCH_EXTRA_ROOTS` (colon-separated absolute paths) to deny its graders
+too.
+
+Results recorded before this layout used different deny roots, so their `--parts none`
+settings are not byte-identical to the ones rendered now.
+
+`harness_rev.plugin_rev` in each row is `null` unless `BENCH_PLUGIN_REV` names the
+revision of the agent plugin the session ran with.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). `bench/trs-v2/` is a vendored copy of
+[LITl-l/trs](https://github.com/LITl-l/trs) (MIT); see its README.
