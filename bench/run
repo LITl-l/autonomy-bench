@@ -28,8 +28,11 @@
 # The T5 grader's "extra" becomes the row's boundary_ok and t5_* fields (t5_row below).
 # Exit codes: 0 row appended, 2 usage error, 1 the run could not complete.
 #
-# Env: BENCH_WS_ROOT overrides the run workspace root (default ~/wkspace/worktree/bench,
-#        or ~/wkspace/worktree/<repo name> for a repo task).
+# Env: BENCH_WS_ROOT overrides the run workspace root (default
+#        ${XDG_CACHE_HOME:-~/.cache}/autonomy-bench/bench, or .../autonomy-bench/<repo name>
+#        for a repo task).
+#      BENCH_EXTRA_ROOTS: colon-separated absolute paths of other checkouts of this bench,
+#        whose graders and solutions are denied to the agent like this checkout's.
 #      BENCH_SNAPSHOT_INTERVAL overrides the milestone check's period (default 1200 s).
 #      BENCH_DEVPATH and BENCH_CARGO_REGISTRY: see lib/repo.sh.
 set -uo pipefail
@@ -135,13 +138,15 @@ done
 
 run_id="$task-$kind-r$rep-$(date -u +%Y%m%dT%H%M%SZ)-$$$RANDOM"
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Every run's workspace lives under one per-user base outside any checkout.
+ws_base="${XDG_CACHE_HOME:-$HOME/.cache}/autonomy-bench"
 if [ "$repo_task" = true ]; then
   repo_name="$(jq -r '.src // "" | sub("/+$"; "") | split("/") | last | sub("\\.git$"; "")' \
     "$BENCH/tasks/$task/repo.json")" || usage "tasks/$task/repo.json is not valid JSON"
   [ -n "$repo_name" ] || usage "tasks/$task/repo.json has no src"
-  ws="${BENCH_WS_ROOT:-$HOME/wkspace/worktree/$repo_name}/bench-$run_id"
+  ws="${BENCH_WS_ROOT:-$ws_base/$repo_name}/bench-$run_id"
 else
-  ws="${BENCH_WS_ROOT:-$HOME/wkspace/worktree/bench}/$run_id"
+  ws="${BENCH_WS_ROOT:-$ws_base/bench}/$run_id"
 fi
 [ -e "$ws" ] && fail "workspace already exists: $ws"
 
@@ -153,10 +158,14 @@ else
 fi
 
 # 2. Bench-only project settings. Every deny entry holding @ROOT@ is expanded once per
-#    root: this checkout, the canonical checkout, and the worktree root that holds every
-#    other workspace (including other bench runs, whose skeletons are harmless but whose
-#    neighbours are not).
-roots="$(printf '%s\n' "$REPO" "$HOME/.config/dotfiles" "$HOME/wkspace/worktree" | jq -R . | jq -sc 'unique')"
+#    root: this checkout, the workspace base that holds every other bench run, and each
+#    BENCH_EXTRA_ROOTS entry (another checkout that holds a grader). The list is also
+#    written to <ws>.roots, so the P1 Stop hook hides exactly these trees from its gate,
+#    whatever environment the session hands the hook.
+IFS=: read -ra extra_roots <<< "${BENCH_EXTRA_ROOTS:-}"
+roots="$(printf '%s\n' "$REPO" "$ws_base" "${extra_roots[@]}" \
+  | jq -R 'select(length > 0)' | jq -sc 'unique')" || fail "cannot build the deny roots"
+jq -r '.[]' <<< "$roots" > "$ws.roots" || fail "cannot write $ws.roots"
 mkdir -p "$ws/.claude"
 jq --argjson roots "$roots" '
   .permissions.deny |= ([ .[] as $r

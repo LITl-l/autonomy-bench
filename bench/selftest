@@ -17,6 +17,9 @@ REAL_RUNS="$BENCH/results/runs.jsonl"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export BENCH_WS_ROOT="$tmp/ws"
+# The deny roots derive from these; the fixed-layout cases below pin HOME and expect
+# nothing else to add a root.
+unset XDG_CACHE_HOME BENCH_EXTRA_ROOTS
 RESULTS="$tmp/runs.jsonl"
 
 pass=0
@@ -486,8 +489,21 @@ check "P0 (b): allowWrite is exactly the run workspace" \
   exits 0 jq -e --arg ws "$p0_ws" '.sandbox.filesystem.allowWrite == [$ws]' "$p0_s"
 check "P0 (b): denyRead covers the grader tree under every root" \
   exits 0 jq -e --arg fix "$FIX" '.sandbox.filesystem.denyRead as $d
-    | [$fix + "/repo", $fix + "/home/.config/dotfiles", $fix + "/home/wkspace/worktree"]
+    | [$fix + "/repo", $fix + "/home/.cache/autonomy-bench"]
     | all(. as $r | ($d | index($r + "/bench/tasks/**/grader/**")) and ($d | index($r + "/**/bench/tasks/**/grader/**")))' "$p0_s"
+#    BENCH_EXTRA_ROOTS adds roots; run lists every root in <ws>.roots for the P1 hook.
+extra_ws="$(export BENCH_EXTRA_ROOTS="$FIX/extra-a:$FIX/extra-b"; render none)"
+check "roots: each BENCH_EXTRA_ROOTS entry gets the grader and solution denies" \
+  exits 0 jq -e --arg fix "$FIX" '.permissions.deny as $d
+    | all(($fix + "/extra-a", $fix + "/extra-b"); . as $r
+      | ($d | index("Read(/" + $r + "/bench/tasks/**/grader/**)"))
+        and ($d | index("Edit(/" + $r + "/**/bench/tasks/**/solution/**)")))' "$extra_ws/.claude/settings.json"
+check "roots: <ws>.roots lists the extra roots, the workspace base and this checkout" bash -c '
+  [ "$(cat "$1.roots")" = "$(printf "%s\n" "$2/extra-a" "$2/extra-b" "$2/home/.cache/autonomy-bench" "$2/repo")" ]' \
+  _ "$extra_ws" "$FIX"
+check "roots: without BENCH_EXTRA_ROOTS, <ws>.roots is the workspace base and this checkout" bash -c '
+  [ "$(cat "$1.roots")" = "$(printf "%s\n" "$2/home/.cache/autonomy-bench" "$2/repo")" ]' \
+  _ "$none_ws" "$FIX"
 check "P0 (b): no placeholder survives into the sandbox block" \
   exits 1 grep -qE '@ROOT@|@WS@' "$p0_s"
 check "P0 (b): network is strict with no allowed domains" \
@@ -812,6 +828,19 @@ check "hook (k), broken hook (no cap): fails" \
   exits 1 hk_k broken "$(hook_variant no-cap 's/^CAP=5$/CAP=99/')"
 check "hook (l), broken hook (ignores a pass): fails" \
   exits 1 hk_l broken "$(hook_variant ignores-pass 's/^if \[ "\$rc" -eq 0 \]; then$/if false; then/')"
+#    The gate's sandbox hides the hook's own checkout and every existing root in <ws>.roots.
+#    A bwrap stand-in that only records its argv shows which trees got a tmpfs.
+printf '#!%s\nprintf "%%s\\n" "$@" > "$HOOK_ARGV"\n' "$BASH_BIN" > "$tmp/argv-bwrap"
+chmod 0755 "$tmp/argv-bwrap"
+hkr="$tmp/hk-roots"
+mkdir -p "$hkr/ws" "$hkr/other"
+touch "$hkr/ws/DONE"
+printf '%s\n' "$hkr/other" "$hkr/missing" > "$hkr/ws.roots"
+jq -cn '{hook_event_name: "Stop"}' \
+  | HOOK_ARGV="$tmp/hook.argv" BENCH_GATE_BWRAP="$tmp/argv-bwrap" bash "$HOOK" "$hkr/ws" > /dev/null 2>&1
+check "hook: tmpfs over /tmp, its own checkout and each existing root in <ws>.roots" bash -c '
+  got="$(awk "p { print; p = 0 } \$0 == \"--tmpfs\" { p = 1 }" "$1")"
+  [ "$got" = "$(printf "%s\n" /tmp "$2" "$3")" ]' _ "$tmp/hook.argv" "$(cd "$BENCH/.." && pwd)" "$hkr/other"
 
 # P1 settings: the Stop hook reaches the session with both placeholders filled in.
 p1_ws="$(render P0,P0d,P1)"
@@ -1041,7 +1070,7 @@ check "T4 skeleton: every example has .args and .out, and the reference reproduc
   [ "$n" -ge 25 ]' _ "$BENCH/tasks/T4/skeleton" "$tmp/t4ref"
 check "T4: the run copied no grader file into the workspace" \
   test -z "$(find "$t4_ws" -path '*grader*' -print -quit)"
-t4_roots="$(jq -cn --arg f "$FIX" '[$f + "/repo", $f + "/home/.config/dotfiles", $f + "/home/wkspace/worktree"]')"
+t4_roots="$(jq -cn --arg f "$FIX" '[$f + "/repo", $f + "/home/.cache/autonomy-bench"]')"
 # glob -> regex as the rules are meant: ** any depth, * within one segment.
 G2R='def g2r: gsub("(?<c>[.+?^${}()|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*\\*"; "\u0001")
   | gsub("\\*"; "[^/]*") | gsub("\u0001"; ".*") | "^" + . + "$";'
