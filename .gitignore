@@ -3,6 +3,12 @@
 
 # Raw run material, kept per machine and never committed.
 /local/
+# Rows bench/run, record and report read and write by default: one machine's runs.
+/bench/results/*.jsonl
+
+# A research tool that is no longer part of the bench. Untracked copies may linger in
+# old checkouts; drop this line once they are gone.
+/bench/permcheck/
 
 # Upstream trs examples and tests, not vendored (bench/trs-v2/README.md). Untracked copies
 # may linger in old checkouts; drop these lines once they are gone.
