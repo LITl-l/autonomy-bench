@@ -5,8 +5,8 @@
 # /proc/uptime is CLOCK_BOOTTIME, which counts suspended time: across a Windows
 # sleep -> hibernate, a pi run's wall_s read 50586 s against a 3540 s limit. Only
 # CLOCK_MONOTONIC is meant to stop while the machine sleeps, and bash cannot read it
-# itself, so an interpreter does. Neither python3 nor perl is global here (D12); the
-# .#bench devShell has python3, where every real run happens.
+# itself, so an interpreter does. The bench assumes neither python3 nor perl globally;
+# the flake's devShell (`nix develop`) has python3, where every real run happens.
 
 # mono_now — prints CLOCK_MONOTONIC seconds; returns 1 when nothing can read it.
 mono_now() {

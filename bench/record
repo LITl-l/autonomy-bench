@@ -4,7 +4,7 @@
 #   record [--results FILE]   read one row (one JSON line) on stdin; append it if valid
 #   record --check FILE       validate every line of FILE; append nothing
 #
-# A row without "kind" is a runs row (design spec §2) and goes to results/runs.jsonl; a
+# A row without "kind" is a runs row (schema in lib/row.sh) and goes to results/runs.jsonl; a
 # "kind":"llm-bench" row (from `llm bench`) goes to results/llm-bench.jsonl. --results
 # overrides either default.
 #

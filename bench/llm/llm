@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# llm — Phase 0b tooling for the pi model candidates in bench/models.json.
+# llm — tooling for the pi model candidates in bench/models.json.
 #
 #   llm fetch <id>                       download the GGUF into llama.cpp's cache
 #   llm serve <id> [--port N] [ARG…]     llama-server in the foreground (default port 8081)
@@ -68,7 +68,7 @@ server_extra() { # the validated BENCH_LLM_SERVER_FLAGS_EXTRA, compact, on stdou
 serve_argv() { # serve_argv ENTRY PORT EXTRA — one argv element per line
   # -t is explicit because llama-server's default thread count is not pinned down, and
   # it matters: Qwen3.6-35B-A3B tg128 is 8.63 t/s at -t 8 but 0.65 t/s at -t 16 on this
-  # host, unchanged by OPENBLAS_NUM_THREADS=1 (autonomy/results/O2-llama-bench*.md).
+  # host, unchanged by OPENBLAS_NUM_THREADS=1 (measured with `llm bench`).
   jq -r --arg port "$2" --arg threads "${BENCH_LLM_THREADS:-8}" --argjson extra "$3" '
     ["llama-server", "-hf", "\(.hf_repo):\(.quant)", "--offline",
      "--host", "127.0.0.1", "--port", $port, "--alias", .id, "-t", $threads]
@@ -171,9 +171,9 @@ cmd_pi_run() {
   local prompt_file="${BENCH_PI_PROMPT:-$BENCH/prompt.md}"
   [ -r "$prompt_file" ] || die "cannot read prompt $prompt_file"
   local bwrap_bin bash_bin
-  bwrap_bin="$(command -v bwrap)" || fail "bwrap not found (run inside nix develop .#bench)"
+  bwrap_bin="$(command -v bwrap)" || fail "bwrap not found (run inside the flake's devShell: nix develop)"
   bash_bin="$(command -v bash)"
-  command -v pi > /dev/null || fail "pi not found (run inside nix develop .#bench)"
+  command -v pi > /dev/null || fail "pi not found (run inside the flake's devShell: nix develop)"
 
   local logdir="${ws%/}.pi" base="http://127.0.0.1:$PORT"
   mkdir -p "$logdir" || fail "cannot create $logdir"
@@ -229,7 +229,7 @@ cmd_pi_run() {
         models: [{id: $id} + (if $c then {contextWindow: ($m.server_flags[$c + 1] | tonumber)} else {} end)]}}}' \
     > "$rt/agent/models.json"
   install -m 0755 "$LLM_DIR/bridge.py" "$LLM_DIR/sandbox-init" "$rt/tools/"
-  # Phase 1 pi parts: each extension is copied in (the bench checkout is not mounted)
+  # pi parts: each extension is copied in (the bench checkout is not mounted)
   # and loaded with -e. The done gate's ledger is the one file of the host they write.
   local exts=() ext ext_args=() gate_bind=()
   [ -n "${BENCH_PI_EXTENSIONS:-}" ] && IFS=: read -ra exts <<< "$BENCH_PI_EXTENSIONS"
@@ -251,12 +251,12 @@ cmd_pi_run() {
   [ -S "$rt/sock/llm.sock" ] || fail "endpoint bridge did not start"
 
   # 3. The sandbox: own namespaces (no host network, no host pids), the workspace
-  # read-write, /nix/store read-only, and nothing else of the host's home: the dotfiles
-  # checkout, other worktrees and the bench's graders stay out of reach.
+  # read-write, /nix/store read-only, and nothing else of the host's home: every checkout
+  # of this bench, other workspaces and the bench's graders stay out of reach.
   local inner_path
   inner_path="$(dirname "$bash_bin"):$(tr ':' '\n' <<< "$PATH" | grep '^/nix/store/' | paste -sd:)"
   # --no-extensions: the user's extensions import pi by the home-manager store path, not
-  # the devShell's, and in -p mode one failed extension load exits 1. Phase 1 parts are
+  # the devShell's, and in -p mode one failed extension load exits 1. pi parts are
   # loaded explicitly with -e, which still works under --no-extensions.
   local pi_args=(-p --mode json --no-session --offline --no-extensions
     --provider bench --model "$id")

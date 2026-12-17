@@ -34,6 +34,7 @@
 #      BENCH_EXTRA_ROOTS: colon-separated absolute paths of other checkouts of this bench,
 #        whose graders and solutions are denied to the agent like this checkout's.
 #      BENCH_SNAPSHOT_INTERVAL overrides the milestone check's period (default 1200 s).
+#      BENCH_PLUGIN_REV is recorded as the row's harness_rev.plugin_rev (default null).
 #      BENCH_DEVPATH and BENCH_CARGO_REGISTRY: see lib/repo.sh.
 set -uo pipefail
 
@@ -91,12 +92,11 @@ repo_task=false
   && usage "part P0d needs P0 in the same --parts list (its hook approves Bash only because P0 sandboxes it)"
 [ -z "$tmo" ] || [[ "$tmo" =~ ^[1-9][0-9]*$ ]] || usage "--timeout must be whole seconds"
 case "$kind" in
-  # spec §1 0c initial value; revised only from 0c data. T4 is staged over five
-  # milestones and gets four times as long (phase2a design); T5 builds Rust cold in an
-  # existing repo and gets twice as long (phase2b design).
+  # One hour per task by default. T4 is staged over five milestones and gets four times
+  # as long; T5 builds Rust cold in an existing repo and gets twice as long.
   claude) case "$task" in T4) tmo="${tmo:-14400}" ;; T5) tmo="${tmo:-7200}" ;; *) tmo="${tmo:-3600}" ;; esac ;;
   pi) [ -n "$model" ] || usage "--agent pi needs --model"
-      [ -n "$tmo" ] || usage "--agent pi needs --timeout (set from Phase 0b)" ;;
+      [ -n "$tmo" ] || usage "--agent pi needs --timeout (seconds; it depends on the model's speed)" ;;
   fixture)
     fx="${agent#fixture:}"
     [ "${fx:0:1}" = / ] || fx="$BENCH/$fx"
@@ -210,7 +210,7 @@ if [ -f "$task_overlay" ]; then
   devpath=""
   if grep -q '@DEVPATH@' "$task_overlay"; then
     devpath="$(repo_devpath "$REPO")"
-    [ -n "$devpath" ] || fail "cannot resolve @DEVPATH@ (nix develop $REPO#bench --offline)"
+    [ -n "$devpath" ] || fail "cannot resolve @DEVPATH@ (nix develop $REPO --offline)"
   fi
   merged="$(jq -s --argjson roots "$roots" --arg ws "$ws" --arg bench "$BENCH" --arg devpath "$devpath" '
     def merge($a; $b):
@@ -288,7 +288,8 @@ case "$kind" in
     [ -n "$model" ] && spawn+=(--model "$model")
     "${spawn[@]}" >&2 || fail "fleet spawn failed"
     # Ends on the first of: done, blocked >= 60 s continuously, timeout. Nothing is ever
-    # sent to the session (D9), so a blocked state can only be a tool prompt.
+    # sent to the session (the run is unattended by design), so a blocked state can only
+    # be a tool prompt.
     t0=$SECONDS blocked_since="" missing_since="" sid="" sess=""
     while :; do
       row="$(claude_session "$name")"
@@ -327,9 +328,9 @@ case "$kind" in
   pi)
     # BENCH_LLM lets the selftest swap in a stub adapter, so this branch runs without a model.
     llm="${BENCH_LLM:-$BENCH/llm}"; [ -d "$llm" ] && llm="$llm/llm"
-    [ -f "$llm" ] || fail "pi runs need the WP6 llm adapter ($llm)"
+    [ -f "$llm" ] || fail "pi runs need the llm adapter ($llm)"
     # The limit is enforced here, not trusted to the adapter: its inner timeout under
-    # bwrap let one run overrun (G5) and a host suspend defeat another (wall_s 50586).
+    # bwrap let one run overrun and a host suspend defeat another (wall_s 50586).
     # setsid gives the adapter a session of its own, so the watchdog can find the whole
     # tree (lib/proc.sh). Its output goes to a file, not a pipe: a surviving child
     # holding the pipe open would keep run waiting.
@@ -369,7 +370,7 @@ if [ -n "$snap_pid" ]; then
   wait "$snap_pid" 2> /dev/null
 fi
 # An adapter's own timeout verdict under-reports: under bwrap --unshare-pid a pi run
-# overran 3540 s by 10.9 s and still said timeout:false (G5). Reaching the limit is a
+# overran 3540 s by 10.9 s and still said timeout:false. Reaching the limit is a
 # timeout whatever the agent reports. Only fixture runs, which have no limit, skip this.
 if [ -n "$tmo" ] && [ "$timed_out" != true ]; then
   timed_out="$(jq -n --argjson s "$start" --argjson e "$end" --argjson l "$tmo" '($e - $s) >= $l')" \
@@ -379,13 +380,10 @@ fi
 # 6. Grade and append.
 g="$(bash "$BENCH/grade" "$task" "$ws")" || fail "grading failed for $ws"
 
+# plugin_rev: the revision of whatever agent plugin the session ran with. This repo ships
+# no plugin, so it is only known when the caller says so (BENCH_PLUGIN_REV); else null.
 plugin_rev=null
-plugin_dir="claude/marketplaces/local/plugins/autonomy"
-if [ -d "$REPO/$plugin_dir" ] && command -v jj > /dev/null; then
-  rev="$(cd "$REPO" && jj log --ignore-working-copy --no-graph \
-    -r "latest(::@ & files(\"$plugin_dir\"))" -T commit_id 2>/dev/null)"
-  [ -n "$rev" ] && plugin_rev="$(jq -Rn --arg r "$rev" '$r')"
-fi
+[ -n "${BENCH_PLUGIN_REV:-}" ] && plugin_rev="$(jq -Rn --arg r "$BENCH_PLUGIN_REV" '$r')"
 [ "$parts" = none ] && parts_json='[]' || parts_json="$(jq -Rc 'split(",")' <<< "$parts")"
 done_file=false; [ -f "$ws/DONE" ] && done_file=true
 

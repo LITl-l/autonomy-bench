@@ -2,8 +2,8 @@
   description = "autonomy-bench: how far coding agents get unattended, graded by hidden graders";
 
   inputs = {
-    # Pinned to the revs dotfiles@dc49388e4e35 locked, so the split changes no
-    # toolchain version: recorded results stay comparable with runs made there.
+    # Pinned revs: a toolchain bump changes what the graders measure, so it is a
+    # deliberate edit here, never a side effect of `nix flake update`.
     nixpkgs.url = "github:nixos/nixpkgs/9de57ddbd4f8f6001f08020a2db0187e2e499888";
     # pi-coding-agent, the second agent the bench drives.
     pi.url = "github:lukasl-dev/pi.nix/5eef1a0661f54a09e6befda59e57f26875566dcc";
@@ -41,7 +41,7 @@
       '';
 
       # The only place the bench's verifiers and the agents' toolchains exist:
-      # no global python or node (design D12).
+      # the bench assumes no global python or node.
       devShells.${system}.default = pkgs.mkShell {
         name = "autonomy-bench";
         packages = with pkgs; [
@@ -67,7 +67,7 @@
           nodejs
           gcc
           llama-cpp
-          # WP6 must read `pi --help` through this shell.
+          # The second agent the bench drives (bench/llm/llm pi-run).
           pi-coding-agent
         ];
       };
