@@ -3,3 +3,8 @@
 
 # Raw run material, kept per machine and never committed.
 /local/
+
+# Upstream trs examples and tests, not vendored (bench/trs-v2/README.md). Untracked copies
+# may linger in old checkouts; drop these lines once they are gone.
+/bench/trs-v2/examples/
+/bench/trs-v2/tests/
