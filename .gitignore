@@ -1,0 +1,5 @@
+# T4's expected outputs are fixtures; a common global `*.out` ignore would otherwise drop them.
+!bench/tasks/T4/skeleton/examples/**/*.out
+
+# Raw run material, kept per machine and never committed.
+/local/
