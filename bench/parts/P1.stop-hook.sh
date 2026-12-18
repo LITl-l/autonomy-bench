@@ -20,7 +20,8 @@
 # The workspace comes from argv (run bakes it in as @WS@), not the hook input's cwd, which
 # follows the session into a subdirectory. Hooks run unsandboxed as the user, so the gate,
 # which runs agent code, runs under bwrap: no network, the workspace the only writable
-# tree, and every checkout that holds a grader hidden under a tmpfs.
+# tree, and every root run listed in <ws>.roots (each checkout that holds a grader)
+# hidden under a tmpfs.
 #
 # Env: BENCH_GATE_BWRAP replaces the bwrap binary (the selftest's stand-in where user
 # namespaces are unavailable).
@@ -47,8 +48,15 @@ log() { # log <verdict> [reason]
     >> "$ledger"
 }
 
+# The roots run denied the session (<ws>.roots, one per line), and always this checkout.
+roots=("$REPO")
+if [ -f "$ws.roots" ]; then
+  while IFS= read -r r; do
+    [ -n "$r" ] && [ "$r" != "$REPO" ] && roots+=("$r")
+  done < "$ws.roots"
+fi
 hide=()
-for r in "$REPO" "$HOME/.config/dotfiles" "$HOME/wkspace/worktree"; do
+for r in "${roots[@]}"; do
   [ -d "$r" ] && hide+=(--tmpfs "$r")
 done
 bw=("${BENCH_GATE_BWRAP:-bwrap}" --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp

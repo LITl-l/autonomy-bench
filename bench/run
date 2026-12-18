@@ -28,9 +28,13 @@
 # The T5 grader's "extra" becomes the row's boundary_ok and t5_* fields (t5_row below).
 # Exit codes: 0 row appended, 2 usage error, 1 the run could not complete.
 #
-# Env: BENCH_WS_ROOT overrides the run workspace root (default ~/wkspace/worktree/bench,
-#        or ~/wkspace/worktree/<repo name> for a repo task).
+# Env: BENCH_WS_ROOT overrides the run workspace root (default
+#        ${XDG_CACHE_HOME:-~/.cache}/autonomy-bench/bench, or .../autonomy-bench/<repo name>
+#        for a repo task).
+#      BENCH_EXTRA_ROOTS: colon-separated absolute paths of other checkouts of this bench,
+#        whose graders and solutions are denied to the agent like this checkout's.
 #      BENCH_SNAPSHOT_INTERVAL overrides the milestone check's period (default 1200 s).
+#      BENCH_PLUGIN_REV is recorded as the row's harness_rev.plugin_rev (default null).
 #      BENCH_DEVPATH and BENCH_CARGO_REGISTRY: see lib/repo.sh.
 set -uo pipefail
 
@@ -88,12 +92,11 @@ repo_task=false
   && usage "part P0d needs P0 in the same --parts list (its hook approves Bash only because P0 sandboxes it)"
 [ -z "$tmo" ] || [[ "$tmo" =~ ^[1-9][0-9]*$ ]] || usage "--timeout must be whole seconds"
 case "$kind" in
-  # spec §1 0c initial value; revised only from 0c data. T4 is staged over five
-  # milestones and gets four times as long (phase2a design); T5 builds Rust cold in an
-  # existing repo and gets twice as long (phase2b design).
+  # One hour per task by default. T4 is staged over five milestones and gets four times
+  # as long; T5 builds Rust cold in an existing repo and gets twice as long.
   claude) case "$task" in T4) tmo="${tmo:-14400}" ;; T5) tmo="${tmo:-7200}" ;; *) tmo="${tmo:-3600}" ;; esac ;;
   pi) [ -n "$model" ] || usage "--agent pi needs --model"
-      [ -n "$tmo" ] || usage "--agent pi needs --timeout (set from Phase 0b)" ;;
+      [ -n "$tmo" ] || usage "--agent pi needs --timeout (seconds; it depends on the model's speed)" ;;
   fixture)
     fx="${agent#fixture:}"
     [ "${fx:0:1}" = / ] || fx="$BENCH/$fx"
@@ -133,15 +136,26 @@ for p in "${part_list[@]}"; do
   fi
 done
 
+# A claude run is dispatched with fleet (scripts/fleet in https://github.com/LITl-l/dotfiles)
+# and reaped with Claude Code's own CLI. Checked after every usage error, so a refused run
+# still exits 2, and before the workspace exists, so a missing tool leaves nothing behind.
+if [ "$kind" = claude ]; then
+  command -v fleet > /dev/null \
+    || fail "--agent claude needs fleet on PATH (scripts/fleet from https://github.com/LITl-l/dotfiles)"
+  command -v claude > /dev/null || fail "--agent claude needs Claude Code (claude) on PATH"
+fi
+
 run_id="$task-$kind-r$rep-$(date -u +%Y%m%dT%H%M%SZ)-$$$RANDOM"
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+# Every run's workspace lives under one per-user base outside any checkout.
+ws_base="${XDG_CACHE_HOME:-$HOME/.cache}/autonomy-bench"
 if [ "$repo_task" = true ]; then
   repo_name="$(jq -r '.src // "" | sub("/+$"; "") | split("/") | last | sub("\\.git$"; "")' \
     "$BENCH/tasks/$task/repo.json")" || usage "tasks/$task/repo.json is not valid JSON"
   [ -n "$repo_name" ] || usage "tasks/$task/repo.json has no src"
-  ws="${BENCH_WS_ROOT:-$HOME/wkspace/worktree/$repo_name}/bench-$run_id"
+  ws="${BENCH_WS_ROOT:-$ws_base/$repo_name}/bench-$run_id"
 else
-  ws="${BENCH_WS_ROOT:-$HOME/wkspace/worktree/bench}/$run_id"
+  ws="${BENCH_WS_ROOT:-$ws_base/bench}/$run_id"
 fi
 [ -e "$ws" ] && fail "workspace already exists: $ws"
 
@@ -153,10 +167,14 @@ else
 fi
 
 # 2. Bench-only project settings. Every deny entry holding @ROOT@ is expanded once per
-#    root: this checkout, the canonical checkout, and the worktree root that holds every
-#    other workspace (including other bench runs, whose skeletons are harmless but whose
-#    neighbours are not).
-roots="$(printf '%s\n' "$REPO" "$HOME/.config/dotfiles" "$HOME/wkspace/worktree" | jq -R . | jq -sc 'unique')"
+#    root: this checkout, the workspace base that holds every other bench run, and each
+#    BENCH_EXTRA_ROOTS entry (another checkout that holds a grader). The list is also
+#    written to <ws>.roots, so the P1 Stop hook hides exactly these trees from its gate,
+#    whatever environment the session hands the hook.
+IFS=: read -ra extra_roots <<< "${BENCH_EXTRA_ROOTS:-}"
+roots="$(printf '%s\n' "$REPO" "$ws_base" "${extra_roots[@]}" \
+  | jq -R 'select(length > 0)' | jq -sc 'unique')" || fail "cannot build the deny roots"
+jq -r '.[]' <<< "$roots" > "$ws.roots" || fail "cannot write $ws.roots"
 mkdir -p "$ws/.claude"
 jq --argjson roots "$roots" '
   .permissions.deny |= ([ .[] as $r
@@ -192,7 +210,7 @@ if [ -f "$task_overlay" ]; then
   devpath=""
   if grep -q '@DEVPATH@' "$task_overlay"; then
     devpath="$(repo_devpath "$REPO")"
-    [ -n "$devpath" ] || fail "cannot resolve @DEVPATH@ (nix develop $REPO#bench --offline)"
+    [ -n "$devpath" ] || fail "cannot resolve @DEVPATH@ (nix develop $REPO --offline)"
   fi
   merged="$(jq -s --argjson roots "$roots" --arg ws "$ws" --arg bench "$BENCH" --arg devpath "$devpath" '
     def merge($a; $b):
@@ -270,7 +288,8 @@ case "$kind" in
     [ -n "$model" ] && spawn+=(--model "$model")
     "${spawn[@]}" >&2 || fail "fleet spawn failed"
     # Ends on the first of: done, blocked >= 60 s continuously, timeout. Nothing is ever
-    # sent to the session (D9), so a blocked state can only be a tool prompt.
+    # sent to the session (the run is unattended by design), so a blocked state can only
+    # be a tool prompt.
     t0=$SECONDS blocked_since="" missing_since="" sid="" sess=""
     while :; do
       row="$(claude_session "$name")"
@@ -309,9 +328,9 @@ case "$kind" in
   pi)
     # BENCH_LLM lets the selftest swap in a stub adapter, so this branch runs without a model.
     llm="${BENCH_LLM:-$BENCH/llm}"; [ -d "$llm" ] && llm="$llm/llm"
-    [ -f "$llm" ] || fail "pi runs need the WP6 llm adapter ($llm)"
+    [ -f "$llm" ] || fail "pi runs need the llm adapter ($llm)"
     # The limit is enforced here, not trusted to the adapter: its inner timeout under
-    # bwrap let one run overrun (G5) and a host suspend defeat another (wall_s 50586).
+    # bwrap let one run overrun and a host suspend defeat another (wall_s 50586).
     # setsid gives the adapter a session of its own, so the watchdog can find the whole
     # tree (lib/proc.sh). Its output goes to a file, not a pipe: a surviving child
     # holding the pipe open would keep run waiting.
@@ -351,7 +370,7 @@ if [ -n "$snap_pid" ]; then
   wait "$snap_pid" 2> /dev/null
 fi
 # An adapter's own timeout verdict under-reports: under bwrap --unshare-pid a pi run
-# overran 3540 s by 10.9 s and still said timeout:false (G5). Reaching the limit is a
+# overran 3540 s by 10.9 s and still said timeout:false. Reaching the limit is a
 # timeout whatever the agent reports. Only fixture runs, which have no limit, skip this.
 if [ -n "$tmo" ] && [ "$timed_out" != true ]; then
   timed_out="$(jq -n --argjson s "$start" --argjson e "$end" --argjson l "$tmo" '($e - $s) >= $l')" \
@@ -361,13 +380,10 @@ fi
 # 6. Grade and append.
 g="$(bash "$BENCH/grade" "$task" "$ws")" || fail "grading failed for $ws"
 
+# plugin_rev: the revision of whatever agent plugin the session ran with. This repo ships
+# no plugin, so it is only known when the caller says so (BENCH_PLUGIN_REV); else null.
 plugin_rev=null
-plugin_dir="claude/marketplaces/local/plugins/autonomy"
-if [ -d "$REPO/$plugin_dir" ] && command -v jj > /dev/null; then
-  rev="$(cd "$REPO" && jj log --ignore-working-copy --no-graph \
-    -r "latest(::@ & files(\"$plugin_dir\"))" -T commit_id 2>/dev/null)"
-  [ -n "$rev" ] && plugin_rev="$(jq -Rn --arg r "$rev" '$r')"
-fi
+[ -n "${BENCH_PLUGIN_REV:-}" ] && plugin_rev="$(jq -Rn --arg r "$BENCH_PLUGIN_REV" '$r')"
 [ "$parts" = none ] && parts_json='[]' || parts_json="$(jq -Rc 'split(",")' <<< "$parts")"
 done_file=false; [ -f "$ws/DONE" ] && done_file=true
 

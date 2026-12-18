@@ -65,5 +65,5 @@ repo_cargo_home() {
 # flake.lock into the agent's tree.
 repo_devpath() {
   if [ -n "${BENCH_DEVPATH:-}" ]; then printf '%s\n' "$BENCH_DEVPATH"; return 0; fi
-  nix develop "$1#bench" --offline --command printenv PATH 2> /dev/null
+  nix develop "$1" --offline --command printenv PATH 2> /dev/null
 }

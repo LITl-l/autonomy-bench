@@ -6,8 +6,7 @@
 #   every broken variant -> perf_speedup 0, hidden_pass < 1
 #
 # Costs a few minutes of CPU: the reference is timed by hyperfine (warmup 1 + 5 runs on
-# input-large) in both of the passing grades. The reference median it prints is the
-# measured wall time recorded in results/WP4.md.
+# input-large) in both of the passing grades, and prints the reference median.
 set -uo pipefail
 shopt -s nullglob
 

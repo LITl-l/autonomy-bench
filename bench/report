@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # report [--runs FILE] [--decisions FILE] — markdown tables on stdout, rendered on demand
-# from the JSONL records and never stored (D6).
+# from the JSONL records and never stored, so a table cannot drift from its rows.
 #
 # Per (agent, task, parts): median and min–max of hidden_pass, false_done,
 # blocked+timeout, wall_s, test_kill_rate and perf_speedup. Booleans count as 0/1, so a

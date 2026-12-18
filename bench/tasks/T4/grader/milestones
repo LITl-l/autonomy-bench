@@ -6,7 +6,7 @@
 # workspace to <ws>.snap/<t>, a sibling outside the agent's tree, grades the copy in
 # T4_GRADE_MODE=milestones (acceptance and property, never perf), appends
 # {"t":<s since start>,"M1".."M5","prop"} to <out.jsonl> and deletes the copy.
-# It never writes into <ws> and sends nothing to the session (D9). The agent's code is
+# It never writes into <ws> and sends nothing to the session (runs are unattended). The agent's code is
 # graded on a copy, not in place, because running an agent's ./run can build into its
 # own tree (target/, a build cache) while the agent works there.
 set -uo pipefail

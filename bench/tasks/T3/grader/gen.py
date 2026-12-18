@@ -12,7 +12,7 @@ import sys
 
 RANDOM_CASES = 200
 SEED = 20261120
-# Sized so the naive reference takes 8-15 s on the bench host (measured; see WP4.md).
+# Sized so the naive reference takes 8-15 s on the bench host (measured with the T3 selftest).
 LARGE_LINES = 200000
 LARGE_KEYS = 2500
 

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# row.sh — the runs.jsonl row schema (design spec §2) and the llm-bench row schema.
+# row.sh — the runs.jsonl row schema and the llm-bench row schema.
 # Sourced, not executed.
 #
 # ROW_CHECK_JQ evaluates to [] for a valid row, or to a list of problems. It is the one
